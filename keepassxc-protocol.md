@@ -515,3 +515,74 @@ Response (error, decrypted):
     }
 }
 ```
+
+## Multi-database extensions
+
+The following optional fields extend the protocol to support multiple simultaneously-connected databases. All fields are backward-compatible: servers that do not recognize them will ignore them (requests fall back to the focused database), and clients that do not recognize them will ignore extra response fields.
+
+### Optional `hash` field on write/mutation requests
+
+The encrypted payload for the following actions may include an optional `hash` field specifying the target database by its SHA-256 hash:
+
+- `set-login`
+- `create-new-group`
+- `delete-entry`
+- `generate-password`
+- `lock-database`
+- `get-database-groups`
+- `get-totp`
+- `test-associate`
+
+When present, the server routes the operation to the database matching that hash. When absent, the server uses the currently focused/active database (existing behavior).
+
+Example (set-login with hash targeting):
+```json
+{
+    "action": "set-login",
+    "url": "<snip>",
+    "submitUrl": "<snip>",
+    "id": "testclient",
+    "login": "user1",
+    "password": "passwd1",
+    "hash": "29234e32274a32276e25666a42"
+}
+```
+
+### Extended `get-databasehash` response
+
+The response now includes an additional `databases` array listing all open databases that the client has associated with (matched via `connectedKeys` in the request):
+
+```json
+{
+    "action": "hash",
+    "hash": "29234e32274a32276e25666a42",
+    "version": "2.7.0",
+    "databases": [
+        {
+            "hash": "29234e32274a32276e25666a42",
+            "name": "Personal",
+            "locked": false
+        },
+        {
+            "hash": "a1b2c3d4e5f6a1b2c3d4e5f6a1",
+            "name": "Work",
+            "locked": false
+        }
+    ]
+}
+```
+
+The singular `hash` field is preserved for backward compatibility with older clients.
+
+### `database-locked` / `database-unlocked` with hash
+
+These broadcast signals now include a `hash` field identifying which database changed state:
+
+```json
+{
+    "action": "database-locked",
+    "hash": "29234e32274a32276e25666a42"
+}
+```
+
+Older clients that do not recognize the `hash` field continue to treat the signal as applying to "the active database" (existing behavior).

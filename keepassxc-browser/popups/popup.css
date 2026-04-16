@@ -184,6 +184,18 @@ code {
     margin-left: 1em;
 }
 
+.connected-databases-header {
+    font-size: .85em;
+    font-weight: 600;
+    margin-bottom: .4rem;
+}
+
+#connected-databases .list-group-item {
+    background: transparent !important;
+    border: none;
+    font-size: .85em;
+}
+
 @media (prefers-color-scheme: dark), (prefers-color-scheme: light) {
     body {
         background: var(--kpxc-background-color) !important;

@@ -406,6 +406,16 @@ function onDisconnected() {
 keepassClient.onNativeMessage = function(response) {
     // Handle database lock/unlock status
     if (response.action === kpActions.DATABASE_LOCKED || response.action === kpActions.DATABASE_UNLOCKED) {
+        const locked = response.action === kpActions.DATABASE_LOCKED;
+        const hash = response.hash;
+
+        if (hash && keepass.databases[hash]) {
+            keepass.databases[hash].locked = locked;
+            if (locked) {
+                keepass.databases[hash].associated = false;
+            }
+        }
+
         keepass.updateDatabase();
         return;
     }

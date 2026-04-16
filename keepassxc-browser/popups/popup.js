@@ -10,6 +10,48 @@ HTMLElement.prototype.hide = function() {
     this.style.display = 'none';
 };
 
+function renderConnectedDatabases(databases) {
+    const container = $('#connected-databases');
+    const list = $('#connected-databases-list');
+
+    if (!databases || databases.length <= 1) {
+        container.hide();
+        return;
+    }
+
+    list.textContent = '';
+    for (const db of databases) {
+        const li = document.createElement('li');
+        li.className = 'list-group-item d-flex justify-content-between align-items-center py-1 px-0';
+
+        const label = document.createElement('span');
+        label.textContent = db.id || db.hash.substring(0, 8);
+        if (db.active) {
+            const badge = document.createElement('span');
+            badge.className = 'badge bg-primary ms-1';
+            badge.textContent = 'active';
+            label.appendChild(badge);
+        }
+        li.appendChild(label);
+
+        const status = document.createElement('span');
+        if (db.locked) {
+            status.className = 'badge bg-secondary';
+            status.textContent = 'locked';
+        } else if (db.associated) {
+            status.className = 'badge bg-success';
+            status.textContent = 'connected';
+        } else {
+            status.className = 'badge bg-warning';
+            status.textContent = 'not associated';
+        }
+        li.appendChild(status);
+        list.appendChild(li);
+    }
+
+    container.show();
+}
+
 function statusResponse(r) {
     $('#initial-state').hide();
     $('#error-encountered').hide();
@@ -20,6 +62,7 @@ function statusResponse(r) {
     $('#lock-database-button').hide();
     $('#getting-started-guide').hide();
     $('#database-not-opened').hide();
+    $('#connected-databases').hide();
 
     if (!r.keePassXCAvailable) {
         $('#error-message').textContent = r.error;
@@ -63,6 +106,8 @@ function statusResponse(r) {
 
         reloadCount = 0;
     }
+
+    renderConnectedDatabases(r.connectedDatabases);
 }
 
 const sendMessageToTab = async function(message) {

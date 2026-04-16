@@ -29,10 +29,23 @@ kpxcEvent.showStatus = async function(tab, configured, internalPoll, forceShowDe
     const usernameFieldDetected = currentTab?.usernameFieldDetected ?? false;
     const iframeDetected = currentTab?.iframeDetected ?? false;
 
+    const connectedDatabases = [];
+    for (const [ hash, state ] of Object.entries(keepass.databases)) {
+        if (Object.hasOwn(keepass.keyRing, hash)) {
+            connectedDatabases.push({
+                hash: hash,
+                id: keepass.keyRing[hash].id,
+                associated: !!state.associated,
+                locked: !!state.locked,
+                active: hash === keepass.databaseHash
+            });
+        }
+    }
+
     return {
         associated: keepass.isAssociated(),
-
         configured: configured,
+        connectedDatabases: connectedDatabases,
         databaseClosed: keepass.isDatabaseClosed,
         encryptionKeyUnrecognized: keepass.isEncryptionKeyUnrecognized,
         error: errorMessage,

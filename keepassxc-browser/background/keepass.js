@@ -2,6 +2,9 @@
 
 const keepass = {};
 keepass.associated = { 'value': false, 'hash': null };
+// Per-hash association cache. Preserved across databaseHash switches so the
+// prior DB's state is restored on return rather than wiped.
+keepass.databases = {};
 keepass.featuresList = {
     downloadFaviconAfterSave: false,
     newTotp: false,
@@ -24,6 +27,9 @@ keepass.previousDatabaseHash = '';
 keepass.reconnectLoop = null;
 keepass.requiredKeePassXC = '2.6.0';
 keepass.serverPublicKey = '';
+// Maps browser tab ID → database hash that last served credentials for that
+// tab. Used in Stage 2 to target write operations at the correct database.
+keepass.tabHashMap = {};
 
 const DEFAULT_FETCH_TIMEOUT = 5000; // ms
 const MAX_RELATED_ORIGIN_LABELS = 60;
@@ -80,7 +86,8 @@ keepass.updateCredentials = async function(tab, args = []) {
             login: username,
             password: password,
             url: url,
-            submitUrl: url
+            submitUrl: url,
+            hash: keepass.resolveTargetHash(tab)
         };
 
         if (entryId) {
@@ -152,7 +159,12 @@ keepass.retrieveCredentials = async function(tab, args = []) {
         const response = await keepassClient.sendMessage(kpAction, tab, messageData, nonce);
         if (response) {
             entries = removeDuplicateEntries(response.entries);
-            keepass.updateLastUsed(keepass.databaseHash);
+            const responseHash = response.hash || keepass.databaseHash;
+            keepass.updateLastUsed(responseHash);
+
+            if (tab?.id) {
+                keepass.tabHashMap[tab.id] = responseHash;
+            }
 
             if (entries.length === 0) {
                 // Questionmark-icon is not triggered, so we have to trigger for the normal symbol
@@ -195,7 +207,8 @@ keepass.generatePassword = async function(tab) {
             action: kpAction,
             nonce: nonce,
             clientID: keepass.clientID,
-            requestID: keepassClient.getRequestId()
+            requestID: keepassClient.getRequestId(),
+            hash: keepass.resolveTargetHash(tab)
         };
 
         const response = await keepassClient.sendMessage(kpAction, tab, messageData, nonce);
@@ -243,6 +256,7 @@ keepass.associate = async function(tab) {
             keepass.setCryptoKey(response.id, idKey);
             keepass.associated.value = true;
             keepass.associated.hash = response.hash || 0;
+            keepass.recordAssociation(keepass.associated.hash, true);
 
             browserAction.showDefault(tab);
             return AssociatedAction.NEW_ASSOCIATION;
@@ -303,6 +317,7 @@ keepass.testAssociation = async function(tab, args = []) {
             keepass.handleError(tab, kpErrors.ENCRYPTION_KEY_UNRECOGNIZED);
             keepass.associated.value = false;
             keepass.associated.hash = null;
+            keepass.recordAssociation(keepass.databaseHash, false);
         } else if (!keepass.isAssociated()) {
             keepass.handleError(tab, kpErrors.ASSOCIATION_FAILED);
         } else {
@@ -367,8 +382,8 @@ keepass.getDatabaseHash = async function(tab, args = []) {
                 keepass.databaseHash = parsed.hash || '';
 
                 if (oldDatabaseHash && oldDatabaseHash !== keepass.databaseHash) {
-                    keepass.associated.value = false;
-                    keepass.associated.hash = null;
+                    keepass.recordAssociation(oldDatabaseHash, keepass.associated.value);
+                    keepass.restoreAssociation(keepass.databaseHash);
                 }
 
                 keepass.isDatabaseClosed = false;
@@ -457,7 +472,8 @@ keepass.lockDatabase = async function(tab) {
     const nonce = keepassClient.getNonce();
 
     const messageData = {
-        action: kpAction
+        action: kpAction,
+        hash: keepass.resolveTargetHash(tab)
     };
 
     try {
@@ -499,7 +515,8 @@ keepass.getDatabaseGroups = async function(tab) {
         const nonce = keepassClient.getNonce();
 
         const messageData = {
-            action: kpAction
+            action: kpAction,
+            hash: keepass.resolveTargetHash(tab)
         };
 
         const response = await keepassClient.sendMessage(kpAction, tab, messageData, nonce);
@@ -539,7 +556,8 @@ keepass.createNewGroup = async function(tab, args = []) {
 
         const messageData = {
             action: kpAction,
-            groupName: groupName
+            groupName: groupName,
+            hash: keepass.resolveTargetHash(tab)
         };
 
         const response = await keepassClient.sendMessage(kpAction, tab, messageData, nonce);
@@ -574,7 +592,8 @@ keepass.getTotp = async function(tab, args = []) {
 
     const messageData = {
         action: kpAction,
-        uuid: uuid
+        uuid: uuid,
+        hash: keepass.resolveTargetHash(tab)
     };
 
     try {
@@ -634,7 +653,8 @@ keepass.passkeysRegister = async function(tab, args = []) {
             origin: origin,
             relatedOrigins: relatedOrigins,
             groupName: page?.settings?.defaultPasskeyGroup,
-            keys: keepass.getCryptoKeys()
+            keys: keepass.getCryptoKeys(),
+            hash: keepass.resolveTargetHash(tab)
         };
 
         const response = await keepassClient.sendMessage(kpAction, tab, messageData, nonce);
@@ -761,28 +781,29 @@ keepass.updateDatabaseHash = function(oldHash, newHash) {
 
 keepass.deleteKey = function(hash) {
     delete keepass.keyRing[hash];
+    delete keepass.databases[hash];
     browser.storage.local.set({ 'keyRing': keepass.keyRing });
 };
 
-keepass.getCryptoKey = function() {
+keepass.getCryptoKey = function(hash = keepass.databaseHash) {
     let dbkey = null;
     let dbid = null;
 
-    if (!(keepass.databaseHash in keepass.keyRing)) {
+    if (!(hash in keepass.keyRing)) {
         return [ dbid, dbkey ];
     }
 
-    dbid = keepass.keyRing[keepass.databaseHash].id;
+    dbid = keepass.keyRing[hash].id;
 
     if (dbid) {
-        dbkey = keepass.keyRing[keepass.databaseHash].key;
+        dbkey = keepass.keyRing[hash].key;
     }
 
     return [ dbid, dbkey ];
 };
 
-keepass.setCryptoKey = function(id, key) {
-    keepass.saveKey(keepass.databaseHash, id, key);
+keepass.setCryptoKey = function(id, key, hash = keepass.databaseHash) {
+    keepass.saveKey(hash, id, key);
 };
 
 keepass.getCryptoKeys = function() {
@@ -796,6 +817,36 @@ keepass.getCryptoKeys = function() {
     }
 
     return keys;
+};
+
+// Sidecar to keepass.associated so prior-DB state survives databaseHash switches.
+keepass.recordAssociation = function(hash, associated) {
+    if (!hash) {
+        return;
+    }
+    if (!keepass.databases[hash]) {
+        keepass.databases[hash] = { associated: false, locked: false, lastUsed: 0 };
+    }
+    keepass.databases[hash].associated = !!associated;
+    if (associated) {
+        keepass.databases[hash].lastUsed = Date.now();
+    }
+};
+
+keepass.restoreAssociation = function(hash) {
+    const cached = keepass.databases[hash];
+    if (cached && cached.associated) {
+        keepass.associated.value = true;
+        keepass.associated.hash = hash;
+    } else {
+        keepass.associated.value = false;
+        keepass.associated.hash = null;
+    }
+};
+
+// Resolve which DB hash a write operation should target.
+keepass.resolveTargetHash = function(tab) {
+    return (tab?.id && keepass.tabHashMap[tab.id]) || keepass.databaseHash;
 };
 
 //--------------------------------------------------------------------------
@@ -856,20 +907,22 @@ keepass.generateNewKeyPair = function() {
     keepass.keyPair = nacl.box.keyPair();
 };
 
-keepass.isConfigured = async function() {
-    if (typeof(keepass.databaseHash) === 'undefined') {
-        const hash = keepass.getDatabaseHash();
-        return Object.hasOwn(keepass.keyRing, hash);
+keepass.isConfigured = async function(hash = keepass.databaseHash) {
+    if (typeof(hash) === 'undefined') {
+        hash = await keepass.getDatabaseHash();
     }
 
-    return keepass.databaseHash in keepass.keyRing;
+    return hash in keepass.keyRing;
 };
 
 keepass.checkDatabaseHash = async function(tab) {
     return keepass.databaseHash;
 };
 
-keepass.isAssociated = function() {
+keepass.isAssociated = function(hash) {
+    if (hash) {
+        return !!keepass.databases[hash]?.associated;
+    }
     return (keepass.associated.value && keepass.associated.hash && keepass.associated.hash === keepass.databaseHash);
 };
 
@@ -971,6 +1024,7 @@ keepass.updatePopup = function() {
 
 // Updates the database hashes to content script
 keepass.updateDatabase = async function() {
+    keepass.recordAssociation(keepass.databaseHash, false);
     keepass.associated.value = false;
     keepass.associated.hash = null;
     page.clearAllLogins();
@@ -986,9 +1040,18 @@ keepass.updateDatabaseHashToContent = async function() {
         const tab = await getCurrentTab();
         if (tab?.id) {
             // Send message to content script
+            const databasesList = Object.entries(keepass.databases)
+                .filter(([ h ]) => Object.hasOwn(keepass.keyRing, h))
+                .map(([ h, s ]) => ({
+                    hash: h,
+                    connected: !!s.associated,
+                    locked: !!s.locked
+                }));
+
             browser.tabs.sendMessage(tab.id, {
                 action: 'check_database_hash',
                 hash: { old: keepass.previousDatabaseHash, new: keepass.databaseHash },
+                databases: databasesList,
                 connected: keepass.isKeePassXCAvailable
             }).catch((err) => {
                 logError('No content script available for this tab.');

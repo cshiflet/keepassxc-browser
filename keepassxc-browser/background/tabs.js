@@ -149,6 +149,7 @@ tabs.onRemoved = async function(tabId, _removeInfo) {
     }
     tabs.deleteTabEntry(tabId);
     tabs.clearTimeout(tabId);
+    delete keepass.tabHashMap[tabId];
 };
 
 /**
@@ -165,6 +166,7 @@ tabs.onUpdated = function(tabId, changeInfo, tab) {
     // If the tab URL has changed (e.g. logged in) clear credentials
     if (changeInfo.url) {
         page.clearLogins(tabId);
+        delete keepass.tabHashMap[tabId];
     }
 
     if (changeInfo.status === 'complete' && tabId) {
